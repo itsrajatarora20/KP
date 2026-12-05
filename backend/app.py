@@ -9,6 +9,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Optional
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -91,6 +92,14 @@ def _is_smtp_ready() -> bool:
     return bool(os.getenv("SMTP_USER") and os.getenv("SMTP_PASS"))
 
 
+def _is_resend_ready() -> bool:
+    return bool(os.getenv("RESEND_API_KEY"))
+
+
+def _is_email_ready() -> bool:
+    return _is_resend_ready() or _is_smtp_ready()
+
+
 def _normalize_email(value: str) -> str:
     email = value.strip().lower()
     if "@" not in email or email.startswith("@") or email.endswith("@"):
@@ -101,7 +110,49 @@ def _normalize_email(value: str) -> str:
     return email
 
 
-def _send_response_email(record: dict[str, Any]) -> bool:
+def _send_response_email_via_resend(record: dict[str, Any]) -> bool:
+    resend_api_key = os.getenv("RESEND_API_KEY")
+    if not resend_api_key:
+        return False
+
+    recipient = os.getenv("PROPOSAL_NOTIFY_TO", "itsrajatarora@gmail.com")
+    from_address = os.getenv("RESEND_FROM") or os.getenv("SMTP_FROM") or "onboarding@resend.dev"
+    responder = (record.get("responderEmail") or "").strip().lower()
+    text_body = (
+        "A new response was submitted on your proposal website.\n\n"
+        f"Responder Email: {responder or '(unknown)'}\n"
+        f"Answer: {record['answer']}\n"
+        f"Note: {record.get('note') or '(no note)'}\n"
+        f"Timestamp (UTC): {record['timestamp']}\n"
+    )
+
+    payload: dict[str, Any] = {
+        "from": from_address,
+        "to": [recipient],
+        "subject": "New response on proposal website",
+        "text": text_body,
+    }
+    if responder:
+        payload["reply_to"] = responder
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {resend_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            response.raise_for_status()
+        return True
+    except Exception:
+        logger.exception("Failed to send response email via Resend")
+        return False
+
+
+def _send_response_email_via_smtp(record: dict[str, Any]) -> bool:
     smtp_user = os.getenv("SMTP_USER")
     smtp_password = os.getenv("SMTP_PASS")
     if not smtp_user or not smtp_password:
@@ -111,15 +162,18 @@ def _send_response_email(record: dict[str, Any]) -> bool:
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
     smtp_port = int(os.getenv("SMTP_PORT", "587"))
     recipient = os.getenv("PROPOSAL_NOTIFY_TO", "itsrajatarora@gmail.com")
-    sender = (record.get("responderEmail") or "").strip().lower() or os.getenv("SMTP_FROM", smtp_user)
+    sender = os.getenv("SMTP_FROM", smtp_user)
+    responder = (record.get("responderEmail") or "").strip().lower()
 
     message = EmailMessage()
     message["Subject"] = "New response on proposal website"
     message["From"] = sender
     message["To"] = recipient
+    if responder:
+        message["Reply-To"] = responder
     message.set_content(
         "A new response was submitted on your proposal website.\n\n"
-        f"Responder Email: {record.get('responderEmail') or '(unknown)'}\n"
+        f"Responder Email: {responder or '(unknown)'}\n"
         f"Answer: {record['answer']}\n"
         f"Note: {record.get('note') or '(no note)'}\n"
         f"Timestamp (UTC): {record['timestamp']}\n"
@@ -134,6 +188,13 @@ def _send_response_email(record: dict[str, Any]) -> bool:
     except Exception:
         logger.exception("Failed to send response email")
         return False
+
+
+def _send_response_email(record: dict[str, Any]) -> bool:
+    # Prefer HTTPS email APIs in cloud hosts; SMTP egress is commonly restricted.
+    if _is_resend_ready():
+        return _send_response_email_via_resend(record)
+    return _send_response_email_via_smtp(record)
 
 
 @app.get("/api/proposal")
@@ -235,7 +296,7 @@ def save_response(payload: ResponsePayload) -> dict[str, str]:
     _append_response_log(_response_log_path(), record)
     email_status = "not_required"
     if answer == "yes":
-        if not _is_smtp_ready():
+        if not _is_email_ready():
             email_status = "not_configured"
         else:
             email_status = "sent" if _send_response_email(record) else "failed"

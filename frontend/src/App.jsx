@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = (import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000").replace(/\/$/, "");
 const PHOTO_ROTATE_MS = 8000;
 const EMAIL_STORAGE_KEY = "proposalResponderEmail";
 const DEDICATION_SONG_SOURCES = [

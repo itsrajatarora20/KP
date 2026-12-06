@@ -117,8 +117,28 @@ def _ensure_postgres_response_table(connection: psycopg.Connection) -> None:
                 note TEXT,
                 proposal_id TEXT NOT NULL,
                 responder_email TEXT NOT NULL,
-                timestamp TEXT NOT NULL
+                timestamp TIMESTAMPTZ NOT NULL
             )
+            """
+        )
+        # If table was created earlier with timestamp as TEXT, migrate it in-place.
+        cursor.execute(
+            """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'responses'
+                      AND column_name = 'timestamp'
+                      AND data_type = 'text'
+                ) THEN
+                    ALTER TABLE responses
+                    ALTER COLUMN timestamp TYPE TIMESTAMPTZ
+                    USING timestamp::timestamptz;
+                END IF;
+            END $$;
             """
         )
         cursor.execute(

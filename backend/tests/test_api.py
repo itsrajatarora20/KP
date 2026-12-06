@@ -108,3 +108,37 @@ def test_response_status_falls_back_when_lookup_fails(monkeypatch) -> None:
     assert response.json()["yesLocked"] is False
 
 
+def test_send_response_email_falls_back_to_smtp(monkeypatch) -> None:
+    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setenv("SMTP_USER", "smtp-user")
+    monkeypatch.setenv("SMTP_PASS", "smtp-pass")
+
+    calls = {"resend": 0, "smtp": 0}
+
+    def fake_resend(_record):
+        calls["resend"] += 1
+        return False
+
+    def fake_smtp(_record):
+        calls["smtp"] += 1
+        return True
+
+    monkeypatch.setattr(app_module, "_send_response_email_via_resend", fake_resend)
+    monkeypatch.setattr(app_module, "_send_response_email_via_smtp", fake_smtp)
+
+    sent = app_module._send_response_email(
+        {
+            "answer": "yes",
+            "note": "Always",
+            "proposalId": "proposal-test-4",
+            "responderEmail": "parvee@example.com",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+        }
+    )
+
+    assert sent is True
+    assert calls["resend"] == 1
+    assert calls["smtp"] == 1
+
+

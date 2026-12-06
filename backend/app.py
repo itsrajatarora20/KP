@@ -238,15 +238,22 @@ def _append_response_log(path: Path, record: dict[str, Any]) -> None:
 
 
 def _is_smtp_ready() -> bool:
-    return bool(os.getenv("SMTP_USER") and os.getenv("SMTP_PASS"))
+    return bool((os.getenv("SMTP_USER") or "").strip() and (os.getenv("SMTP_PASS") or "").strip())
 
 
 def _is_resend_ready() -> bool:
-    return bool(os.getenv("RESEND_API_KEY"))
+    return bool((os.getenv("RESEND_API_KEY") or "").strip())
 
 
 def _is_email_ready() -> bool:
     return _is_resend_ready() or _is_smtp_ready()
+
+
+def _email_provider_mode() -> str:
+    mode = (os.getenv("EMAIL_PROVIDER", "auto") or "auto").strip().lower()
+    if mode in {"auto", "resend", "smtp"}:
+        return mode
+    return "auto"
 
 
 def _normalize_email(value: str) -> str:
@@ -340,10 +347,24 @@ def _send_response_email_via_smtp(record: dict[str, Any]) -> bool:
 
 
 def _send_response_email(record: dict[str, Any]) -> bool:
-    # Prefer HTTPS email APIs in cloud hosts; SMTP egress is commonly restricted.
-    if _is_resend_ready():
+    # auto: try Resend first, then fallback to SMTP if configured.
+    mode = _email_provider_mode()
+
+    if mode == "resend":
         return _send_response_email_via_resend(record)
-    return _send_response_email_via_smtp(record)
+
+    if mode == "smtp":
+        return _send_response_email_via_smtp(record)
+
+    if _is_resend_ready():
+        if _send_response_email_via_resend(record):
+            return True
+        logger.warning("Resend delivery failed. Trying SMTP fallback.")
+
+    if _is_smtp_ready():
+        return _send_response_email_via_smtp(record)
+
+    return False
 
 
 @app.get("/api/proposal")

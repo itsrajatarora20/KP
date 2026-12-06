@@ -152,20 +152,23 @@ def _ensure_postgres_response_table(connection: psycopg.Connection) -> None:
 
 def _has_yes_response(proposal_id: str, responder_email: str) -> bool:
     if _using_postgres():
-        with _get_postgres_connection() as connection:
-            _ensure_postgres_response_table(connection)
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT 1
-                    FROM responses
-                    WHERE proposal_id = %s AND responder_email = %s AND answer = 'yes'
-                    LIMIT 1
-                    """,
-                    (proposal_id, responder_email),
-                )
-                row = cursor.fetchone()
-        return row is not None
+        try:
+            with _get_postgres_connection() as connection:
+                _ensure_postgres_response_table(connection)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT 1
+                        FROM responses
+                        WHERE proposal_id = %s AND responder_email = %s AND answer = 'yes'
+                        LIMIT 1
+                        """,
+                        (proposal_id, responder_email),
+                    )
+                    row = cursor.fetchone()
+            return row is not None
+        except Exception:
+            logger.exception("Postgres lookup failed. Falling back to SQLite.")
 
     with _get_sqlite_connection() as connection:
         _ensure_sqlite_response_table(connection)
@@ -183,24 +186,27 @@ def _has_yes_response(proposal_id: str, responder_email: str) -> bool:
 
 def _save_response_record(record: dict[str, Any]) -> None:
     if _using_postgres():
-        with _get_postgres_connection() as connection:
-            _ensure_postgres_response_table(connection)
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO responses (answer, note, proposal_id, responder_email, timestamp)
-                    VALUES (%s, %s, %s, %s, %s)
-                    """,
-                    (
-                        record["answer"],
-                        record.get("note"),
-                        record["proposalId"],
-                        record["responderEmail"],
-                        record["timestamp"],
-                    ),
-                )
-            connection.commit()
-        return
+        try:
+            with _get_postgres_connection() as connection:
+                _ensure_postgres_response_table(connection)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        INSERT INTO responses (answer, note, proposal_id, responder_email, timestamp)
+                        VALUES (%s, %s, %s, %s, %s)
+                        """,
+                        (
+                            record["answer"],
+                            record.get("note"),
+                            record["proposalId"],
+                            record["responderEmail"],
+                            record["timestamp"],
+                        ),
+                    )
+                connection.commit()
+            return
+        except Exception:
+            logger.exception("Postgres insert failed. Falling back to SQLite.")
 
     with _get_sqlite_connection() as connection:
         _ensure_sqlite_response_table(connection)
@@ -396,7 +402,11 @@ def get_response_status(proposalId: str, responderEmail: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="proposalId is required")
     responder_email = _normalize_email(responderEmail)
 
-    yes_locked = _has_yes_response(proposal_id, responder_email)
+    try:
+        yes_locked = _has_yes_response(proposal_id, responder_email)
+    except Exception:
+        logger.exception("Could not verify response lock status")
+        yes_locked = False
     return {"yesLocked": yes_locked}
 
 
@@ -411,8 +421,13 @@ def save_response(payload: ResponsePayload) -> dict[str, str]:
         raise HTTPException(status_code=400, detail="proposalId is required")
     responder_email = _normalize_email(payload.responderEmail)
 
-    if answer == "yes" and _has_yes_response(proposal_id, responder_email):
-        raise HTTPException(status_code=409, detail="Yes, always is already locked for this email.")
+    try:
+        if answer == "yes" and _has_yes_response(proposal_id, responder_email):
+            raise HTTPException(status_code=409, detail="Yes, always is already locked for this email.")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Could not verify yes-lock before saving response")
 
     record = {
         "answer": answer,
@@ -421,8 +436,12 @@ def save_response(payload: ResponsePayload) -> dict[str, str]:
         "responderEmail": responder_email,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-    _save_response_record(record)
-    _append_response_log(_response_log_path(), record)
+    try:
+        _save_response_record(record)
+        _append_response_log(_response_log_path(), record)
+    except Exception:
+        logger.exception("Could not save response")
+        raise HTTPException(status_code=503, detail="Could not save response right now. Please try again.")
     email_status = "not_required"
     if answer == "yes":
         if not _is_email_ready():

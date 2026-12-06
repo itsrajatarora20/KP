@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
+import app as app_module
 from app import app
 
 
@@ -90,5 +91,20 @@ def test_response_status_and_yes_lock(tmp_path: Path, monkeypatch) -> None:
         },
     )
     assert second_yes.status_code == 409
+
+
+def test_response_status_falls_back_when_lookup_fails(monkeypatch) -> None:
+    def broken_lookup(_proposal_id: str, _responder_email: str) -> bool:
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(app_module, "_has_yes_response", broken_lookup)
+    client = TestClient(app)
+
+    response = client.get(
+        "/api/response-status",
+        params={"proposalId": "proposal-test-3", "responderEmail": "parvee@example.com"},
+    )
+    assert response.status_code == 200
+    assert response.json()["yesLocked"] is False
 
 

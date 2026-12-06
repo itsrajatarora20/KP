@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import httpx
+import psycopg
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -60,12 +61,20 @@ def _response_db_path() -> Path:
     return Path(configured_path)
 
 
+def _database_url() -> str:
+    return os.getenv("DATABASE_URL", "").strip()
+
+
 def _response_log_path() -> Path:
     configured_path = os.getenv("RESPONSE_LOG", "responses.txt")
     return Path(configured_path)
 
 
-def _get_db_connection() -> sqlite3.Connection:
+def _using_postgres() -> bool:
+    return bool(_database_url())
+
+
+def _get_sqlite_connection() -> sqlite3.Connection:
     db_path = _response_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(db_path)
@@ -73,7 +82,11 @@ def _get_db_connection() -> sqlite3.Connection:
     return connection
 
 
-def _ensure_response_table(connection: sqlite3.Connection) -> None:
+def _get_postgres_connection() -> psycopg.Connection:
+    return psycopg.connect(_database_url())
+
+
+def _ensure_sqlite_response_table(connection: sqlite3.Connection) -> None:
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS responses (
@@ -94,9 +107,48 @@ def _ensure_response_table(connection: sqlite3.Connection) -> None:
     )
 
 
+def _ensure_postgres_response_table(connection: psycopg.Connection) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS responses (
+                id BIGSERIAL PRIMARY KEY,
+                answer TEXT NOT NULL,
+                note TEXT,
+                proposal_id TEXT NOT NULL,
+                responder_email TEXT NOT NULL,
+                timestamp TEXT NOT NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_responses_lookup
+            ON responses (proposal_id, responder_email, answer)
+            """
+        )
+    connection.commit()
+
+
 def _has_yes_response(proposal_id: str, responder_email: str) -> bool:
-    with _get_db_connection() as connection:
-        _ensure_response_table(connection)
+    if _using_postgres():
+        with _get_postgres_connection() as connection:
+            _ensure_postgres_response_table(connection)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT 1
+                    FROM responses
+                    WHERE proposal_id = %s AND responder_email = %s AND answer = 'yes'
+                    LIMIT 1
+                    """,
+                    (proposal_id, responder_email),
+                )
+                row = cursor.fetchone()
+        return row is not None
+
+    with _get_sqlite_connection() as connection:
+        _ensure_sqlite_response_table(connection)
         row = connection.execute(
             """
             SELECT 1
@@ -110,8 +162,28 @@ def _has_yes_response(proposal_id: str, responder_email: str) -> bool:
 
 
 def _save_response_record(record: dict[str, Any]) -> None:
-    with _get_db_connection() as connection:
-        _ensure_response_table(connection)
+    if _using_postgres():
+        with _get_postgres_connection() as connection:
+            _ensure_postgres_response_table(connection)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO responses (answer, note, proposal_id, responder_email, timestamp)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        record["answer"],
+                        record.get("note"),
+                        record["proposalId"],
+                        record["responderEmail"],
+                        record["timestamp"],
+                    ),
+                )
+            connection.commit()
+        return
+
+    with _get_sqlite_connection() as connection:
+        _ensure_sqlite_response_table(connection)
         connection.execute(
             """
             INSERT INTO responses (answer, note, proposal_id, responder_email, timestamp)

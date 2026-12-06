@@ -13,7 +13,7 @@ A small full-stack website designed for a unique romantic proposal, including a 
 - Proposal + apology message from backend API
 - Memory capsule interaction to reveal rotating love notes
 - Buttons to send a response (`yes` / `need time`) to backend
-- Saved responses in SQLite database (`responses.db` by default)
+- Saved responses in Postgres (Supabase) with SQLite fallback for local dev
 
 ## Quick Start
 
@@ -43,10 +43,26 @@ Then restart backend. The API will auto-load values from `backend/.env` and send
 
 ### 1.2) Response storage database
 
-Responses are saved in SQLite. You can configure the database file path with `RESPONSE_DB`.
+For free deployment, use Supabase Postgres and set `DATABASE_URL`.
 
-- Local default: `responses.db` inside `backend/`
-- Render recommendation: mount a persistent disk and set `RESPONSE_DB=/var/data/responses.db`
+- Production/free hosting: `DATABASE_URL=postgresql://...` (Supabase)
+- Local fallback (if `DATABASE_URL` is empty): `RESPONSE_DB=responses.db`
+
+### 1.3) Free deployment (recommended)
+
+- Frontend: Netlify or Vercel (free)
+- Backend: Render Web Service (free)
+- Database: Supabase Postgres (free)
+
+Required backend env vars on Render:
+
+- `DATABASE_URL` (from Supabase)
+- `PROPOSAL_NOTIFY_TO`
+- `RESEND_API_KEY` and `RESEND_FROM` (recommended), or SMTP vars
+
+Required frontend env var:
+
+- `VITE_API_BASE=https://<your-backend>.onrender.com`
 
 ### 2) Frontend setup
 

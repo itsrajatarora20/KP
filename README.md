@@ -13,7 +13,7 @@ A small full-stack website designed for a unique romantic proposal, including a 
 - Proposal + apology message from backend API
 - Memory capsule interaction to reveal rotating love notes
 - Buttons to send a response (`yes` / `need time`) to backend
-- Saved responses in JSON (`responses.json` by default)
+- Saved responses in SQLite database (`responses.db` by default)
 
 ## Quick Start
 
@@ -40,6 +40,13 @@ notepad .env
 ```
 
 Then restart backend. The API will auto-load values from `backend/.env` and send email to `itsrajatarora@gmail.com` when response is `yes`.
+
+### 1.2) Response storage database
+
+Responses are saved in SQLite. You can configure the database file path with `RESPONSE_DB`.
+
+- Local default: `responses.db` inside `backend/`
+- Render recommendation: mount a persistent disk and set `RESPONSE_DB=/var/data/responses.db`
 
 ### 2) Frontend setup
 

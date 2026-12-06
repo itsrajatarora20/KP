@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import json
 import logging
 import os
+import sqlite3
 import smtplib
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -55,8 +55,8 @@ class ResponsePayload(BaseModel):
     responderEmail: str = Field(..., min_length=6, max_length=320)
 
 
-def _response_store_path() -> Path:
-    configured_path = os.getenv("RESPONSE_STORE", "responses.json")
+def _response_db_path() -> Path:
+    configured_path = os.getenv("RESPONSE_DB", "responses.db")
     return Path(configured_path)
 
 
@@ -65,15 +65,66 @@ def _response_log_path() -> Path:
     return Path(configured_path)
 
 
-def _read_json(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    return json.loads(path.read_text(encoding="utf-8"))
+def _get_db_connection() -> sqlite3.Connection:
+    db_path = _response_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(db_path)
+    connection.row_factory = sqlite3.Row
+    return connection
 
 
-def _write_json(path: Path, payload: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+def _ensure_response_table(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS responses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            answer TEXT NOT NULL,
+            note TEXT,
+            proposal_id TEXT NOT NULL,
+            responder_email TEXT NOT NULL,
+            timestamp TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_responses_lookup
+        ON responses (proposal_id, responder_email, answer)
+        """
+    )
+
+
+def _has_yes_response(proposal_id: str, responder_email: str) -> bool:
+    with _get_db_connection() as connection:
+        _ensure_response_table(connection)
+        row = connection.execute(
+            """
+            SELECT 1
+            FROM responses
+            WHERE proposal_id = ? AND responder_email = ? AND answer = 'yes'
+            LIMIT 1
+            """,
+            (proposal_id, responder_email),
+        ).fetchone()
+    return row is not None
+
+
+def _save_response_record(record: dict[str, Any]) -> None:
+    with _get_db_connection() as connection:
+        _ensure_response_table(connection)
+        connection.execute(
+            """
+            INSERT INTO responses (answer, note, proposal_id, responder_email, timestamp)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                record["answer"],
+                record.get("note"),
+                record["proposalId"],
+                record["responderEmail"],
+                record["timestamp"],
+            ),
+        )
 
 
 def _append_response_log(path: Path, record: dict[str, Any]) -> None:
@@ -253,13 +304,7 @@ def get_response_status(proposalId: str, responderEmail: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="proposalId is required")
     responder_email = _normalize_email(responderEmail)
 
-    records = _read_json(_response_store_path())
-    yes_locked = any(
-        record.get("proposalId") == proposal_id
-        and (record.get("responderEmail") or "").strip().lower() == responder_email
-        and (record.get("answer") or "").strip().lower() == "yes"
-        for record in records
-    )
+    yes_locked = _has_yes_response(proposal_id, responder_email)
     return {"yesLocked": yes_locked}
 
 
@@ -274,14 +319,7 @@ def save_response(payload: ResponsePayload) -> dict[str, str]:
         raise HTTPException(status_code=400, detail="proposalId is required")
     responder_email = _normalize_email(payload.responderEmail)
 
-    path = _response_store_path()
-    records = _read_json(path)
-    if answer == "yes" and any(
-        record.get("proposalId") == proposal_id
-        and (record.get("responderEmail") or "").strip().lower() == responder_email
-        and (record.get("answer") or "").strip().lower() == "yes"
-        for record in records
-    ):
+    if answer == "yes" and _has_yes_response(proposal_id, responder_email):
         raise HTTPException(status_code=409, detail="Yes, always is already locked for this email.")
 
     record = {
@@ -291,8 +329,7 @@ def save_response(payload: ResponsePayload) -> dict[str, str]:
         "responderEmail": responder_email,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-    records.append(record)
-    _write_json(path, records)
+    _save_response_record(record)
     _append_response_log(_response_log_path(), record)
     email_status = "not_required"
     if answer == "yes":

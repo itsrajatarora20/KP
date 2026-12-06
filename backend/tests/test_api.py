@@ -25,7 +25,8 @@ def test_get_proposal_contains_romantic_and_sorry_lines() -> None:
 
 
 def test_save_response(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("RESPONSE_STORE", str(tmp_path / "responses.json"))
+    monkeypatch.setenv("RESPONSE_DB", str(tmp_path / "responses.db"))
+    monkeypatch.setenv("RESPONSE_LOG", str(tmp_path / "responses.txt"))
     monkeypatch.delenv("SMTP_USER", raising=False)
     monkeypatch.delenv("SMTP_PASS", raising=False)
     client = TestClient(app)
@@ -48,7 +49,8 @@ def test_save_response(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_response_status_and_yes_lock(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("RESPONSE_STORE", str(tmp_path / "responses.json"))
+    monkeypatch.setenv("RESPONSE_DB", str(tmp_path / "responses.db"))
+    monkeypatch.setenv("RESPONSE_LOG", str(tmp_path / "responses.txt"))
     monkeypatch.delenv("SMTP_USER", raising=False)
     monkeypatch.delenv("SMTP_PASS", raising=False)
     client = TestClient(app)

@@ -140,7 +140,18 @@ function App() {
     const query = new URLSearchParams({ proposalId, responderEmail: email });
     const result = await fetch(`${API_BASE}/api/response-status?${query.toString()}`);
     if (!result.ok) {
-      throw new Error("Could not verify response lock.");
+      let detail = "";
+      try {
+        const errorBody = await result.json();
+        if (typeof errorBody?.detail === "string") {
+          detail = errorBody.detail;
+        } else if (Array.isArray(errorBody?.detail)) {
+          detail = errorBody.detail.map((item) => item?.msg).filter(Boolean).join(" | ");
+        }
+      } catch (_ignored) {
+        // Keep fallback error text when the server does not return JSON.
+      }
+      throw new Error(detail || "Could not verify response lock.");
     }
     const body = await result.json();
     const locked = Boolean(body.yesLocked);
@@ -171,7 +182,15 @@ function App() {
         setResponseStatus("You are in. Now your final yes can be submitted once. ❤");
       }
     } catch (err) {
-      setResponseStatus("Could not verify this email right now. Please try again.");
+      // Do not block the user at the gate if lock-check API is temporarily down.
+      window.localStorage.setItem(EMAIL_STORAGE_KEY, email);
+      setResponderEmail(email);
+      setEmailLocked(true);
+      setYesLocked(false);
+      const errorText = err instanceof Error && err.message ? ` (${err.message})` : "";
+      setResponseStatus(
+        `Could not verify this email right now${errorText}. You can continue; lock will be checked when you submit.`
+      );
     }
   };
 

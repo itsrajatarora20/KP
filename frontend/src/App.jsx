@@ -461,7 +461,7 @@ Aur haan, is baar overthinking nahi, dil ki sun raha hu ❤️</p></h2>
 
           <div className="actions">
             <button onClick={() => sendResponse("yes")} className="yes-btn" disabled={yesLocked}>
-              Yes
+              Yes, always
             </button>
             <button
               type="button"

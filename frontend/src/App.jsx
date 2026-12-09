@@ -436,7 +436,7 @@ Aur haan, is baar overthinking nahi, dil ki sun raha hu ❤️</p></h2>
         </div>
 
         <div className="proposal-box">
-          <p className="proposal-tag">From my heart to yours</p>
+          <p className="proposal-tag">To my favourite person, Sundriii ❤️</p>
           <div className="proposal-copy">
             {proposalLines.map((line, index) => (
               <p key={`proposal-line-${index}`} className="proposal-line">
@@ -446,8 +446,8 @@ Aur haan, is baar overthinking nahi, dil ki sun raha hu ❤️</p></h2>
           </div>
           <h3 className="proposal-question">{proposal.question}</h3>
 
-          <label htmlFor="reply-note" className="note-label">I would love to hear your side too,
-          </label>
+{/*           <label htmlFor="reply-note" className="note-label">I would love to hear your side too, */}
+{/*           </label> */}
           <textarea
             id="reply-note"
             className="note-input"
